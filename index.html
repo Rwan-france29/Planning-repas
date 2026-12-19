@@ -12,9 +12,10 @@ header{background:#456b52;color:white;padding:18px}
 header h1{margin:0 0 12px;font-size:24px}
 button,select,input{font:inherit;padding:10px;border:1px solid #cbd5c9;border-radius:9px;background:white}
 button{cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
 header button{margin-right:6px}
 main{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;padding:18px;align-items:start}
-aside,.planner{background:white;border:1px solid #e0e3d8;border-radius:14px;padding:14px}
+aside,.planner,.login-card{background:white;border:1px solid #e0e3d8;border-radius:14px;padding:14px}
 h2{font-size:18px;margin:4px 0 12px}
 h3{font-size:15px;margin:8px 0}
 select{width:100%;margin-bottom:10px}
@@ -31,7 +32,13 @@ select{width:100%;margin-bottom:10px}
 .day select{font-size:12px;padding:5px}
 .actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
 .actions button{font-size:13px}
-#status{font-size:12px;color:#456b52}
+#status,#loginStatus{font-size:12px;color:#456b52;line-height:1.5}
+#loginPanel{max-width:440px;margin:28px auto;padding:12px}
+#loginPanel input{width:100%;margin:6px 0 10px}
+#loginPanel button{width:100%;background:#456b52;color:white;border:0}
+#app[hidden],#loginPanel[hidden]{display:none!important}
+.account-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.account-bar button{font-size:12px;padding:7px 10px}
 @media(max-width:700px){
  main{grid-template-columns:1fr;padding:10px;gap:10px}
  aside{order:0}
@@ -44,10 +51,30 @@ select{width:100%;margin-bottom:10px}
 <body>
 <header>
 <h1>🥕 Mon frigo-planning</h1>
+<div id="headerControls" hidden>
 <button onclick="setWeeks(2)">2 semaines</button>
 <button onclick="setWeeks(4)">4 semaines</button>
-<div class="small" style="color:white;margin-top:8px">Planning familial des repas</div>
+<div class="account-bar">
+<div class="small" style="color:white">Planning familial partagé</div>
+<button onclick="logout()">Se déconnecter</button>
+</div>
+</div>
 </header>
+
+<section id="loginPanel">
+<div class="login-card">
+<h2>🔐 Connexion au planning familial</h2>
+<p class="small">Connecte-toi avec l'adresse e-mail et le mot de passe de ton compte Supabase.</p>
+<label for="email">Adresse e-mail</label>
+<input id="email" type="email" autocomplete="username" placeholder="exemple@email.fr">
+<label for="password">Mot de passe</label>
+<input id="password" type="password" autocomplete="current-password" placeholder="Mot de passe">
+<button id="loginButton" onclick="login()">Se connecter</button>
+<p id="loginStatus" aria-live="polite"></p>
+</div>
+</section>
+
+<div id="app" hidden>
 <main>
 <aside>
 <h2>🍽️ Choisir un plat</h2>
@@ -74,11 +101,18 @@ select{width:100%;margin-bottom:10px}
 </div>
 <div id="period" class="small" style="margin-bottom:10px"></div>
 <div id="calendar" class="calendar"></div>
-<p id="status"></p>
+<p id="status" aria-live="polite"></p>
 <button onclick="clearPlan()">Effacer le planning</button>
 </section>
 </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+const SUPABASE_URL = "https://eueqjyxiplgfrxonjxmj.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_8YuZyEzdHX-A1lyUkXKB7A_gjzAT2zU";
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
 const initial=[
 "Lasagnes","Spaghettis bolognaise","Rougail saucisse",
 "Poulet rôti, pommes de terre","Pâtes carbonara",
@@ -98,19 +132,107 @@ const favNames=[
 "Poulet rôti, pommes de terre","Pâtes carbonara",
 "Steak, purée, haricots verts","Couscous"
 ];
-let recipes=JSON.parse(localStorage.getItem("frigoRecipes")||"null")||initial;
+let recipes=JSON.parse(localStorage.getItem("frigoRecipes")||"null")||initial.slice();
 let plan=JSON.parse(localStorage.getItem("frigoPlan")||"{}");
 let weeks=2;
+let currentUser=null;
+let refreshTimer=null;
+let syncing=false;
 let start=new Date();
 start.setDate(start.getDate()-((start.getDay()+6)%7));
 start.setHours(0,0,0,0);
-function save(){
+
+function setLoginMessage(message){document.getElementById("loginStatus").textContent=message||""}
+function setStatus(message){document.getElementById("status").textContent=message||""}
+function saveLocal(){
 localStorage.setItem("frigoRecipes",JSON.stringify(recipes));
 localStorage.setItem("frigoPlan",JSON.stringify(plan));
-document.getElementById("status").textContent="Planning enregistré sur cet appareil.";
 }
 function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
 function pretty(d){return d.toLocaleDateString("fr-FR",{day:"numeric",month:"short"})}
+
+async function login(){
+const email=document.getElementById("email").value.trim();
+const password=document.getElementById("password").value;
+if(!email||!password){setLoginMessage("Renseigne ton adresse e-mail et ton mot de passe.");return}
+const button=document.getElementById("loginButton");
+button.disabled=true;setLoginMessage("Connexion en cours…");
+const {error}=await supabaseClient.auth.signInWithPassword({email,password});
+button.disabled=false;
+if(error)setLoginMessage("Connexion impossible : "+error.message);
+}
+async function logout(){
+if(refreshTimer){clearInterval(refreshTimer);refreshTimer=null}
+await supabaseClient.auth.signOut();
+currentUser=null;
+document.getElementById("app").hidden=true;
+document.getElementById("headerControls").hidden=true;
+document.getElementById("loginPanel").hidden=false;
+document.getElementById("password").value="";
+setLoginMessage("Tu es déconnecté.");
+}
+
+async function startApp(user){
+if(currentUser && currentUser.id===user.id)return;
+currentUser=user;
+document.getElementById("loginPanel").hidden=true;
+document.getElementById("app").hidden=false;
+document.getElementById("headerControls").hidden=false;
+setStatus("Connexion réussie. Récupération du planning partagé…");
+await syncFromCloud(true);
+populate();render();
+if(refreshTimer)clearInterval(refreshTimer);
+refreshTimer=setInterval(()=>syncFromCloud(false),20000);
+}
+
+async function syncFromCloud(migrateLocal){
+if(!currentUser||syncing)return;
+syncing=true;
+try{
+const localRecipes=Array.isArray(recipes)?recipes.slice():initial.slice();
+const localPlan={...plan};
+
+let {data:cloudRecipes,error:recipeReadError}=await supabaseClient.from("recipes").select("name");
+if(recipeReadError)throw recipeReadError;
+let {data:cloudMeals,error:mealReadError}=await supabaseClient.from("meals").select("meal_date,recipe");
+if(mealReadError)throw mealReadError;
+
+const existingNames=new Set((cloudRecipes||[]).map(x=>x.name));
+const recipesToAdd=localRecipes.filter(name=>!existingNames.has(name)).map(name=>({name}));
+if(recipesToAdd.length){
+const result=await supabaseClient.from("recipes").upsert(recipesToAdd,{onConflict:"name",ignoreDuplicates:true});
+if(result.error)throw result.error;
+}
+
+const existingDates=new Set((cloudMeals||[]).map(x=>x.meal_date));
+const mealsToAdd=Object.entries(localPlan)
+.filter(([date,recipe])=>date&&recipe&&!existingDates.has(date))
+.map(([meal_date,recipe])=>({meal_date,recipe}));
+if(mealsToAdd.length){
+const result=await supabaseClient.from("meals").insert(mealsToAdd);
+if(result.error)throw result.error;
+}
+
+const [freshRecipes,freshMeals]=await Promise.all([
+supabaseClient.from("recipes").select("name").order("name"),
+supabaseClient.from("meals").select("meal_date,recipe")
+]);
+if(freshRecipes.error)throw freshRecipes.error;
+if(freshMeals.error)throw freshMeals.error;
+
+recipes=(freshRecipes.data||[]).map(x=>x.name);
+if(!recipes.length)recipes=initial.slice();
+plan={};
+(freshMeals.data||[]).forEach(x=>{plan[x.meal_date]=x.recipe});
+saveLocal();
+populate();render();
+setStatus("Planning synchronisé. Les changements sont partagés avec l'autre compte.");
+}catch(error){
+console.error(error);
+setStatus("Erreur de synchronisation : "+(error.message||"vérifie ta connexion et les accès Supabase."));
+}finally{syncing=false}
+}
+
 function populate(){
 const s=document.getElementById("recipeSelect");
 s.innerHTML='<option value="">Choisir dans la liste…</option>';
@@ -135,32 +257,73 @@ let date=document.createElement("div");date.className="date";date.textContent=pr
 if(plan[key]){
 let meal=document.createElement("div");meal.className="meal";
 let del=document.createElement("button");del.textContent="×";del.title="Retirer ce repas";
-del.onclick=()=>{delete plan[key];save();render()};
+del.onclick=()=>removeMeal(key);
 meal.appendChild(del);meal.appendChild(document.createTextNode(plan[key]));cell.appendChild(meal);
 }
 let sel=document.createElement("select");sel.innerHTML='<option value="">+ Ajouter un plat</option>';
 recipes.forEach(r=>{let o=document.createElement("option");o.value=r;o.textContent=r;sel.appendChild(o)});
-sel.onchange=()=>{if(sel.value){plan[key]=sel.value;save();render()}};
+sel.onchange=()=>{if(sel.value)saveMeal(key,sel.value)};
 cell.appendChild(sel);
 cell.ondragover=e=>e.preventDefault();
-cell.ondrop=e=>{e.preventDefault();let r=e.dataTransfer.getData("text/plain");if(r){plan[key]=r;save();render()}};
+cell.ondrop=e=>{e.preventDefault();let r=e.dataTransfer.getData("text/plain");if(r)saveMeal(key,r)};
 cal.appendChild(cell);
 }
+}
+async function saveMeal(key,recipe){
+plan[key]=recipe;saveLocal();render();setStatus("Enregistrement du repas…");
+const {error}=await supabaseClient.from("meals").upsert({meal_date:key,recipe},{onConflict:"meal_date"});
+if(error){setStatus("Le repas est gardé sur cet appareil, mais la synchronisation a échoué : "+error.message);return}
+setStatus("Repas enregistré et partagé.");
+}
+async function removeMeal(key){
+delete plan[key];saveLocal();render();setStatus("Suppression du repas…");
+const {error}=await supabaseClient.from("meals").delete().eq("meal_date",key);
+if(error){setStatus("Suppression locale faite, mais synchronisation impossible : "+error.message);return}
+setStatus("Repas supprimé et partagé.");
 }
 function setWeeks(n){weeks=n;render()}
 function move(n){start=new Date(start.getTime()+n*86400000);render()}
 function goToday(){start=new Date();start.setDate(start.getDate()-((start.getDay()+6)%7));start.setHours(0,0,0,0);render()}
 function addSelected(){
 let r=document.getElementById("recipeSelect").value;if(!r){alert("Choisis d'abord un plat.");return}
-for(let i=0;i<weeks*7;i++){let d=new Date(start.getTime()+i*86400000),key=iso(d);if(!plan[key]){plan[key]=r;save();render();return}}
+for(let i=0;i<weeks*7;i++){let d=new Date(start.getTime()+i*86400000),key=iso(d);if(!plan[key]){saveMeal(key,r);return}}
 alert("Toutes les journées affichées ont déjà un repas. Choisis un jour directement.");
 }
-function addRecipe(){
+async function addRecipe(){
 let input=document.getElementById("newRecipe"),r=input.value.trim();
-if(r&&!recipes.includes(r)){recipes.push(r);input.value="";populate();save();render()}
+if(!r||recipes.includes(r))return;
+recipes.push(r);input.value="";saveLocal();populate();render();setStatus("Enregistrement du plat…");
+const {error}=await supabaseClient.from("recipes").upsert({name:r},{onConflict:"name",ignoreDuplicates:true});
+if(error){setStatus("Plat ajouté sur cet appareil, mais synchronisation impossible : "+error.message);return}
+setStatus("Plat ajouté et partagé.");
 }
-function clearPlan(){if(confirm("Effacer tous les repas planifiés ?")){plan={};save();render()}}
-populate();render();
+async function clearPlan(){
+if(!confirm("Effacer tous les repas planifiés pour les deux comptes ?"))return;
+const {data:rows,error:readError}=await supabaseClient.from("meals").select("id");
+if(readError){setStatus("Impossible de lire les repas : "+readError.message);return}
+if(rows&&rows.length){
+const {error}=await supabaseClient.from("meals").delete().in("id",rows.map(x=>x.id));
+if(error){setStatus("Impossible d'effacer le planning partagé : "+error.message);return}
+}
+plan={};saveLocal();render();setStatus("Le planning partagé a été effacé.");
+}
+
+supabaseClient.auth.onAuthStateChange((event,session)=>{
+if(session&&session.user){
+setTimeout(()=>startApp(session.user),0);
+}else if(event==="SIGNED_OUT"){
+currentUser=null;
+if(refreshTimer){clearInterval(refreshTimer);refreshTimer=null}
+document.getElementById("app").hidden=true;
+document.getElementById("headerControls").hidden=true;
+document.getElementById("loginPanel").hidden=false;
+}
+});
+supabaseClient.auth.getSession().then(({data,error})=>{
+if(error){setLoginMessage("Impossible de vérifier la connexion : "+error.message);return}
+if(data.session)startApp(data.session.user);
+});
+window.addEventListener("focus",()=>{if(currentUser)syncFromCloud(false)});
 </script>
 </body>
 </html>
