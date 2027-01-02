@@ -58,7 +58,9 @@ h2{font-size:18px;margin:4px 0 12px}h3{font-size:15px;margin:8px 0}select{width:
 <button onclick="addSelected()" style="width:100%">Ajouter au prochain repas libre</button>
 <p class="small">Sur ordinateur, glisse un favori vers Midi ou Soir. Sur téléphone, choisis un plat dans la case du jour souhaité.</p>
 <hr><h2>⭐ Mes 7 favoris</h2><div id="favorites"></div>
-<hr><h3>📚 Collection de plats</h3><div id="recipeCollection"></div>
+<hr><h3>📚 
+Choisir un plat à supprimer…
+Supprimer le plat sélectionné
 <h3>Ajouter un plat à la collection</h3><input id="newRecipe" placeholder="Nom du plat" style="width:100%">
 <button onclick="addRecipe()" style="width:100%;margin-top:7px">Enregistrer ce plat</button>
 <p class="small">Utilise la corbeille pour supprimer un plat. Un plat déjà planifié doit d'abord être retiré du calendrier.</p>
@@ -139,7 +141,11 @@ function setWeeks(n){weeks=n;render()}function move(n){start=new Date(start.getT
 function goToday(){start=new Date();start.setDate(start.getDate()-((start.getDay()+6)%7));start.setHours(0,0,0,0);render()}
 async function addSelected(){const r=document.getElementById("recipeSelect").value;if(!r){alert("Choisis d'abord un plat.");return}for(let i=0;i<weeks*7;i++){const key=iso(new Date(start.getTime()+i*86400000)),slots=plan[key]||{midi:"",soir:""};if(!slots.midi){await saveMeal(key,"midi",r);return}if(!slots.soir){await saveMeal(key,"soir",r);return}}alert("Tous les repas affichés sont déjà remplis. Choisis directement une case Midi ou Soir.")}
 async function addRecipe(){const input=document.getElementById("newRecipe"),r=input.value.trim();if(!r||recipes.includes(r))return;msg("status","Ajout du plat…");const {error}=await supabaseClient.from("recipes").insert({name:r});if(error){msg("status","Impossible d'ajouter ce plat : "+error.message);return}recipes.push(r);input.value="";saveLocal();populate();render();msg("status","Plat ajouté et partagé.")}
-async function deleteRecipe(name){if(!confirm('Supprimer "'+name+'" de la collection pour vous deux ?'))return;const {data:used,error:checkError}=await supabaseClient.from("meals").select("meal_date,meal_type").eq("recipe",name).limit(1);if(checkError){msg("status","Vérification impossible : "+checkError.message);return}if(used&&used.length){alert("Ce plat est encore utilisé dans le calendrier. Retire-le d'abord du ou des jours concernés, puis réessaie.");return}const {error}=await supabaseClient.from("recipes").delete().eq("name",name);if(error){msg("status","Suppression impossible : "+error.message);return}recipes=recipes.filter(x=>x!==name);saveLocal();populate();render();msg("status","Plat supprimé de la collection partagée.")}
+async function deleteSelectedRecipe(){
+ const select=document.getElementById("deleteRecipeSelect");
+ const name=select.value;
+ if(!name){alert("Choisis un plat dans la liste.");return}
+ await deleteRecipe(name);                                                                                                                      }
 async function clearPlan(){if(!confirm("Effacer tous les repas planifiés pour les deux comptes ?"))return;const {data:rows,error}=await supabaseClient.from("meals").select("meal_date,meal_type");if(error){msg("status","Impossible de lire les repas : "+error.message);return}for(const row of rows||[]){const q=await supabaseClient.from("meals").delete().eq("meal_date",row.meal_date).eq("meal_type",row.meal_type);if(q.error){msg("status","Suppression interrompue : "+q.error.message);return}}plan={};saveLocal();render();msg("status","Le planning partagé a été effacé.")}
 supabaseClient.auth.onAuthStateChange((event,session)=>{if(session&&session.user)setTimeout(()=>startApp(session.user),0);else if(event==="SIGNED_OUT"){currentUser=null;if(refreshTimer)clearInterval(refreshTimer);document.getElementById("app").hidden=true;document.getElementById("headerControls").hidden=true;document.getElementById("loginPanel").hidden=false}});
 supabaseClient.auth.getSession().then(({data,error})=>{if(error){msg("loginStatus","Impossible de vérifier la connexion : "+error.message);return}if(data.session)startApp(data.session.user)});
